@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LFTR Дашборд - Симулятор ЖСР</title>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;700&family=Orbitron:wght@500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-color: #0d1117;
+            --panel-bg: #161b22;
+            --accent-green: #2ea043;
+            --accent-red: #da3633;
+            --accent-blue: #3182ce;
+            --text-main: #c9d1d9;
+            --text-muted: #8b949e;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { background-color: var(--bg-color); color: var(--text-main); font-family: 'Roboto Mono', monospace; display: flex; height: 100vh; padding: 20px; gap: 20px; }
+
+        h1, h2 { font-family: 'Orbitron', sans-serif; color: #fff; }
+
+        .panel { background: var(--panel-bg); border-radius: 12px; padding: 20px; border: 1px solid #30363d; display: flex; flex-direction: column; }
+        
+        /* Layout */
+        .sidebar { width: 350px; gap: 20px; }
+        .main-view { flex-grow: 1; display: flex; flex-direction: column; gap: 20px; }
+        
+        /* Metrics */
+        .metrics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 20px; }
+        .metric-card { background: #0d1117; padding: 15px; border-radius: 8px; border: 1px solid #30363d; text-align: center; }
+        .metric-value { font-size: 28px; font-weight: bold; margin: 10px 0; font-family: 'Orbitron', sans-serif; }
+        .metric-value.safe { color: var(--accent-green); }
+        .metric-value.warning { color: orange; }
+        .metric-value.danger { color: var(--accent-red); }
+
+        /* Controls */
+        .control-group { margin-bottom: 20px; }
+        .control-group label { display: block; margin-bottom: 10px; color: var(--text-muted); }
+        input[type="range"] { width: 100%; accent-color: var(--accent-blue); }
+        
+        .btn { width: 100%; padding: 15px; font-size: 16px; font-weight: bold; border: none; border-radius: 8px; cursor: pointer; transition: 0.2s; font-family: 'Orbitron', sans-serif; margin-bottom: 10px;}
+        .btn-start { background: var(--accent-green); color: white; }
+        .btn-start:hover { background: #238636; }
+        .btn-scram { background: var(--accent-red); color: white; }
+        .btn-scram:hover { background: #b62324; }
+
+        /* Reactor Visualization */
+        .reactor-container { flex-grow: 1; position: relative; background: #000; border-radius: 12px; border: 1px solid #30363d; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+        
+        .core { width: 200px; height: 300px; border: 4px solid #555; border-radius: 100px; position: relative; display: flex; align-items: flex-end; justify-content: center; overflow: hidden; transition: box-shadow 0.5s; z-index: 2; background: #111;}
+        .core-fluid { width: 100%; height: 80%; background: linear-gradient(0deg, #11caa0, #00ff88); transition: height 1s, background 0.5s, opacity 1s; opacity: 0; box-shadow: 0 0 40px #11caa0; }
+        
+        .pipe { position: absolute; background: #555; z-index: 1; }
+        .pipe-bottom { width: 40px; height: 150px; bottom: 50px; left: calc(50% - 20px); }
+        
+        .freeze-plug { position: absolute; width: 40px; height: 20px; background: #00bcd4; bottom: 180px; left: calc(50% - 20px); z-index: 3; transition: background 0.3s; }
+        .freeze-plug::after { content: '❄️ Пробка'; position: absolute; left: 50px; color: #00bcd4; font-size: 12px; width: 80px;}
+
+        .drain-tank { position: absolute; width: 250px; height: 100px; border: 4px solid #555; border-radius: 20px; bottom: 20px; z-index: 2; overflow: hidden; display: flex; align-items: flex-end;}
+        .drain-fluid { width: 100%; height: 0%; background: #444; transition: height 2s; }
+
+        .status-banner { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); padding: 10px 20px; border-radius: 8px; font-weight: bold; font-size: 20px; text-transform: uppercase; letter-spacing: 2px; font-family: 'Orbitron', sans-serif; display: none; z-index: 10;}
+    </style>
+</head>
+<body>
+
+    <div class="sidebar panel">
+        <h2>УПРАВЛЕНИЕ ЖСР</h2>
+        <hr style="border-color: #30363d; margin-bottom: 20px;">
+
+        <button class="btn btn-start" id="btn-power">ЗАПУСК РЕАКТОРА</button>
+        <button class="btn btn-scram" id="btn-scram">АВАРИЙНЫЙ СБРОС (SCRAM)</button>
+
+        <div class="control-group" style="margin-top: 30px;">
+            <label>Управляющие стержни (Мощность %)</label>
+            <input type="range" id="power-slider" min="0" max="100" value="0" disabled>
+            <div style="text-align: right; margin-top: 5px;" id="power-display">0%</div>
+        </div>
+
+        <div class="control-group">
+            <label>Скорость циркуляции солей (%)</label>
+            <input type="range" id="pump-slider" min="10" max="100" value="50" disabled>
+            <div style="text-align: right; margin-top: 5px;" id="pump-display">50%</div>
+        </div>
+
+        <div style="margin-top: auto;">
+            <p style="font-size: 12px; color: var(--text-muted);">*Система пассивной безопасности активируется при Т > 1000°C</p>
+        </div>
+    </div>
+
+    <div class="main-view">
+        <div class="panel">
+            <div class="metrics-grid">
+                <div class="metric-card">
+                    <div style="color: var(--text-muted); font-size: 12px;">Температура активной зоны</div>
+                    <div class="metric-value safe" id="temp-val">25°C</div>
+                </div>
+                <div class="metric-card">
+                    <div style="color: var(--text-muted); font-size: 12px;">Выходная мощность</div>
+                    <div class="metric-value safe" id="output-val">0 MW</div>
+                </div>
+                <div class="metric-card">
+                    <div style="color: var(--text-muted); font-size: 12px;">Синтез U-233 (граммы)</div>
+                    <div class="metric-value" id="u233-val" style="color: var(--accent-blue);">0.00 g</div>
+                </div>
+                <div class="metric-card">
+                    <div style="color: var(--text-muted); font-size: 12px;">Статус солевой пробки</div>
+                    <div class="metric-value safe" id="plug-val" style="font-size: 20px; margin-top: 15px;">ЗАМОРОЖЕНА</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel reactor-container">
+            <div class="status-banner" id="status-banner">КРИТИЧЕСКАЯ ТЕМПЕРАТУРА! СЛИВ ТОПЛИВА</div>
+            
+            <div class="core" id="reactor-core">
+                <div class="core-fluid" id="core-fluid"></div>
+            </div>
+            
+            <div class="pipe pipe-bottom"></div>
+            <div class="freeze-plug" id="freeze-plug"></div>
+            
+            <div class="drain-tank">
+                <div class="drain-fluid" id="drain-fluid"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // State variables
+        let isRunning = false;
+        let isMelted = false;
+        let temp = 25; // °C
+        let targetTemp = 25;
+        let powerOutput = 0; // MW
+        let u233 = 0.0;
+        
+        // DOM Elements
+        const btnPower = document.getElementById('btn-power');
+        const btnScram = document.getElementById('btn-scram');
+        const powerSlider = document.getElementById('power-slider');
+        const pumpSlider = document.getElementById('pump-slider');
+        const coreFluid = document.getElementById('core-fluid');
+        const freezePlug = document.getElementById('freeze-plug');
+        const drainFluid = document.getElementById('drain-fluid');
+        const statusBanner = document.getElementById('status-banner');
+        
+        const tempVal = document.getElementById('temp-val');
+        const outputVal = document.getElementById('output-val');
+        const u233Val = document.getElementById('u233-val');
+        const plugVal = document.getElementById('plug-val');
+
+        // UI Listeners
+        powerSlider.addEventListener('input', (e) => {
+            document.getElementById('power-display').innerText = e.target.value + '%';
+        });
+        
+        pumpSlider.addEventListener('input', (e) => {
+            document.getElementById('pump-display').innerText = e.target.value + '%';
+        });
+
+        btnPower.addEventListener('click', () => {
+            if (isMelted) return alert("Реактор заблокирован. Требуется техническое обслуживание после аварийного слива.");
+            isRunning = !isRunning;
+            btnPower.innerText = isRunning ? "ОСТАНОВИТЬ РЕАКТОР" : "ЗАПУСК РЕАКТОРА";
+            btnPower.style.background = isRunning ? "orange" : "var(--accent-green)";
+            powerSlider.disabled = !isRunning;
+            pumpSlider.disabled = !isRunning;
+            
+            if (isRunning) {
+                coreFluid.style.opacity = "1";
+            } else {
+                powerSlider.value = 0;
+                document.getElementById('power-display').innerText = '0%';
+            }
+        });
+
+        btnScram.addEventListener('click', triggerMeltdown);
+
+        function triggerMeltdown() {
+            if (isMelted) return;
+            isMelted = true;
+            isRunning = false;
+            
+            // Visuals
+            freezePlug.style.background = "#da3633";
+            coreFluid.style.height = "0%";
+            drainFluid.style.height = "80%";
+            drainFluid.style.background = coreFluid.style.background;
+            
+            statusBanner.style.display = "block";
+            statusBanner.style.background = "rgba(218, 54, 51, 0.9)";
+            
+            // UI
+            btnPower.disabled = true;
+            powerSlider.disabled = true;
+            pumpSlider.disabled = true;
+            plugVal.innerText = "РАСПЛАВЛЕНА";
+            plugVal.className = "metric-value danger";
+        }
+
+        // Simulation Loop
+        setInterval(() => {
+            if (isMelted) {
+                temp = Math.max(25, temp - 5); // Cool down after drain
+                powerOutput = 0;
+            } else if (isRunning) {
+                let rodPower = parseInt(powerSlider.value);
+                let pumpSpeed = parseInt(pumpSlider.value);
+                
+                // Physics calculation (simplified)
+                targetTemp = 600 + (rodPower * 5) - (pumpSpeed * 1.5);
+                if (rodPower === 0) targetTemp = 300;
+                
+                // Temp easing
+                if (temp < targetTemp) temp += 2;
+                if (temp > targetTemp) temp -= 1;
+
+                // Power & Synthesis Calculation
+                powerOutput = rodPower > 0 ? (temp * 0.5 * (pumpSpeed/100)).toFixed(0) : 0;
+                if (temp > 500) u233 += (rodPower * 0.001);
+
+                // Visual updates based on temp
+                if (temp > 800) {
+                    coreFluid.style.background = "linear-gradient(0deg, #ff9900, #ff5500)";
+                    coreFluid.style.boxShadow = "0 0 60px #ff5500";
+                } else {
+                    coreFluid.style.background = "linear-gradient(0deg, #11caa0, #00ff88)";
+                    coreFluid.style.boxShadow = "0 0 40px #11caa0";
+                }
+
+                // Passive Safety Trigger
+                if (temp >= 1000) {
+                    triggerMeltdown();
+                }
+            } else {
+                temp = Math.max(25, temp - 1);
+                powerOutput = 0;
+                if (temp === 25) coreFluid.style.opacity = "0.3";
+            }
+
+            // Update UI Numbers
+            tempVal.innerText = Math.floor(temp) + "°C";
+            outputVal.innerText = powerOutput + " MW";
+            u233Val.innerText = u233.toFixed(2) + " g";
+
+            // Color coding metrics
+            if (temp < 800) tempVal.className = "metric-value safe";
+            else if (temp < 950) tempVal.className = "metric-value warning";
+            else tempVal.className = "metric-value danger";
+
+        }, 100);
+
+    </script>
+</body>
+</html>
